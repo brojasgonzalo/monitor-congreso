@@ -265,16 +265,21 @@ def main():
     ahora = dt.datetime.now(CL)
     if '--forzar' not in sys.argv:
         prev = os.path.join(OUT, 'congreso.json')
-        ult = json.load(open(prev, encoding='utf-8'))['actualizado'][:16] if os.path.exists(prev) else ''
+        d = json.load(open(prev, encoding='utf-8')) if os.path.exists(prev) else {}
+        ult = d.get('act', {}).get('C', d.get('actualizado', ''))[:16]
         if ahora.hour < 6 or ult >= ahora.strftime('%Y-%m-%dT06:00'):
             print('Fuera de horario o ya actualizado hoy:', ahora.isoformat(timespec='minutes')); return
-    pc, vc, fichas = camara()
     ruta = os.path.join(OUT, 'congreso.json'); previo = json.load(open(ruta, encoding='utf-8')) if os.path.exists(ruta) else {}
+    try: pc, vc, fichas = camara(); cam_ok = True
+    except Exception as e:
+        print('Cámara sin respuesta:', e)
+        if 'C' not in previo: raise
+        pc, vc, fichas, cam_ok = None, previo['C']['votos'], {}, False
     try: ps, vs = senado(); sen_ok = True
     except Exception as e:
         h = getattr(e, 'headers', None) or {}
         print('Senado sin respuesta:', e, '| server:', h.get('Server'), '| cf-ray:', h.get('cf-ray'))
-        if 'S' not in previo: raise
+        if 'S' not in previo or not cam_ok: raise
         ps, vs, sen_ok = None, previo['S']['votos'], False
     limite = (ahora - dt.timedelta(days=30)).strftime('%Y-%m-%d')
     todos = {v['b'] for v in vc + vs if v['b']}
@@ -284,8 +289,8 @@ def main():
         if sen_ok and v['b'] and v['b'] in pr: v['d'] = pr[v['b']]['t']
     for v in vc:
         if v['b'] and v['b'] in pr and v['d'].startswith('Bolet'): v['d'] = pr[v['b']]['t']
-    datos = {'actualizado': ahora.isoformat(timespec='minutes'), 'desde': DESDE.isoformat(), 'C': analizar(pc, vc, 'C'), 'S': analizar(ps, vs, 'S') if sen_ok else previo['S']}
-    datos['act'] = {'C': datos['actualizado'], 'S': datos['actualizado'] if sen_ok else previo.get('act', {}).get('S', previo['actualizado'])}
+    datos = {'actualizado': ahora.isoformat(timespec='minutes'), 'desde': DESDE.isoformat(), 'C': analizar(pc, vc, 'C') if cam_ok else previo['C'], 'S': analizar(ps, vs, 'S') if sen_ok else previo['S']}
+    datos['act'] = {'C': datos['actualizado'] if cam_ok else previo.get('act', {}).get('C', previo['actualizado']), 'S': datos['actualizado'] if sen_ok else previo.get('act', {}).get('S', previo['actualizado'])}
     for b, f in fichas.items():
         if b in pr and f.get('ministerio'): pr[b]['min'] = f['ministerio']
     textos = {'b:' + b: pr[b]['t'] for b in todos if b in pr and pr[b].get('t')} | {'S:' + v['id']: v['art'] for v in vs if not v['b'] and v['art']}
